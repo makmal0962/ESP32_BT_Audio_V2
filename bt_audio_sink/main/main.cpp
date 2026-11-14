@@ -2223,6 +2223,21 @@ static void toggleBooleanSetting() {
          vTaskDelay(pdMS_TO_TICKS(10));
      }
  }
+
+ // -----------------------------------------------------------
+ // Logging task
+ // -----------------------------------------------------------
+ static void diagLogTask(void*) {
+     for (;;) {
+         vTaskDelay(pdMS_TO_TICKS(1000));
+         multi_heap_info_t info;
+         heap_caps_get_info(&info, MALLOC_CAP_INTERNAL);
+         ESP_LOGI("Diag", "heap free=%u KB largest=%u KB underruns=%lu",
+                  (unsigned)(info.total_free_bytes / 1024),
+                  (unsigned)(info.largest_free_block / 1024),
+                  (unsigned long)g_pipeline.getUnderrunCount());
+     }
+ }
  
  // -----------------------------------------------------------
  // app_main
@@ -2490,10 +2505,10 @@ static void toggleBooleanSetting() {
             OledDisplay::instance().setBottomText("Starting Bluetooth . . .");
             ESP_LOGI(TAG, "Playing startup sound...");
             g_sound.play(SOUND_STARTUP, g_i2s.getSampleRate(), SOUND_MODE_EXCLUSIVE);
-            //  while (g_sound.isPlaying()) {
-            //      vTaskDelay(pdMS_TO_TICKS(50));
-            //  }
-            //  ESP_LOGI(TAG, "Startup sound complete");
+             while (g_sound.isPlaying()) {
+                 vTaskDelay(pdMS_TO_TICKS(50));
+             }
+             ESP_LOGI(TAG, "Startup sound complete");
         }
         // Centralized Bluetooth stack initialization (shared for BLE + Classic BT)
         // This must be done once before any BLE or A2DP profile registration.
@@ -2674,6 +2689,7 @@ static void toggleBooleanSetting() {
  
      xTaskCreatePinnedToCore(buttonsTask, "buttons", 3072, nullptr, 3, nullptr, 0);
      xTaskCreatePinnedToCore(beatTask, "beat", 2048, nullptr, 2, nullptr, 0);
+    //  xTaskCreatePinnedToCore(diagLogTask, "diag_log", 2048, nullptr, 1, nullptr, 0);
  
      // Initialize and start encoder task
      #ifdef CONFIG_ENCODER_ENABLE

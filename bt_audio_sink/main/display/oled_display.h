@@ -27,9 +27,9 @@ private:
     char m_peerName[32] = "";
     char m_codecName[16] = "";
     
-    char m_title[64] = "";
-    char m_artist[64] = "";
-    char m_album[64] = "";
+    char m_title[128] = "";
+    char m_artist[128] = "";
+    char m_album[128] = "";
     uint32_t m_positionMs;
     uint32_t m_positionTs;
     uint32_t m_durationMs;
@@ -136,7 +136,7 @@ public:
         strncpy(m_artist, artist, sizeof(m_artist) - 1);
         strncpy(m_album, album, sizeof(m_album) - 1);
         m_metaScrollStart = nowMs();
-        ESP_LOGI("OledDisplay", "Track info updated: Title: %s, Artist: %s, Album: %s", m_title, m_artist, m_album);
+        // ESP_LOGI("OledDisplay", "Track info updated: Title: %s, Artist: %s, Album: %s", m_title, m_artist, m_album);
     }
     void setDuration(uint32_t durationMs) { m_durationMs = durationMs; }
     void setPosition(uint32_t positionMs) { m_positionMs = positionMs; m_positionTs = nowMs(); }
@@ -334,10 +334,10 @@ private:
             pos = m_durationMs;
 
         // Seekbar
-        u8g2_DrawFrame(&m_u8g2, 0, 49, 128, 6);
+        u8g2_DrawFrame(&m_u8g2, 0, 49, 128, 7);
         if (m_durationMs > 0) {
             int fill = (int)(128ULL * pos / m_durationMs);
-            if (fill > 0) u8g2_DrawBox(&m_u8g2, 0, 49, fill, 6);
+            if (fill > 0) u8g2_DrawBox(&m_u8g2, 0, 49, fill, 7);
         }
 
         // Time
@@ -350,8 +350,8 @@ private:
 
         // play/pause icon 
         u8g2_SetFont(&m_u8g2, u8g2_font_open_iconic_play_1x_t);
-        if (m_playing) u8g2_DrawGlyph(&m_u8g2, 60, 63, 0x45); // play
-        else u8g2_DrawGlyph(&m_u8g2, 60, 63, 0x44); // pause
+        if (m_playing) u8g2_DrawGlyph(&m_u8g2, 60, 64, 0x45); // play
+        else u8g2_DrawGlyph(&m_u8g2, 60, 64, 0x44); // pause
     }
 
     void drawVolume() {
@@ -409,7 +409,7 @@ private:
             barBinCount[b] += 1;
         }
 
-        const float DB_FLOOR = -60.0f;
+        const float DB_FLOOR = m_inputMode == MODE_LINE ? -55.0f : -60.0f;
         const float FFT_REF  = 32768.0f * FFT_SAMPLES / 4.0f;
         for (int b = 0; b < NUM_BARS; b++) {
             if (barBinCount[b] > 0) {
@@ -423,15 +423,16 @@ private:
 
         // more gate to bar 0 because too noisy (hardware limitation)
         barMag[0] = (m_inputMode == MODE_LINE && barMag[0] < -46.0f) ? DB_FLOOR : barMag[0]; 
-
+        // ESP_LOGI("OledDisplay", "FFT barMag 0: %.2f dB", barMag[0]);
+        const int numBars = m_sampleRate > 48000 ? NUM_BARS - 2 : NUM_BARS;
         const int BAR_AREA = 54;
-        const int BAR_WIDTH = 128 / NUM_BARS;
-        const int START_X = (128 - NUM_BARS * BAR_WIDTH) / 2;
+        const int BAR_WIDTH = 128 / numBars;
+        const int START_X = (128 - numBars * BAR_WIDTH) / 2;
         const int BAR_DECAY = 2, PEAK_DECAY = 1;
         const uint32_t PEAK_HOLD_MS = 750;
         uint32_t now = nowMs();
 
-        for (int b = 0; b < NUM_BARS; b++) {
+        for (int b = 0; b < numBars; b++) {
             float norm = iclamp((int)(((barMag[b] - DB_FLOOR) / -DB_FLOOR) * BAR_AREA), 0, BAR_AREA);
             int target = (int)norm;
 
