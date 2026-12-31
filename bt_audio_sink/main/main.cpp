@@ -1761,7 +1761,7 @@ static void doPairingMode() {
              ESP_LOGI(TAG, "In pairing mode - keeping discoverable and LED animation active");
          }
      } else if (state == ESP_A2D_CONNECTION_STATE_CONNECTED) {
-         OledDisplay::instance().setBottomText("Loading . . .");
+         OledDisplay::instance().setBottomText("Please wait . . .");
          ESP_LOGI(TAG, "A2DP connected - codec should already be configured");
          
          // Clear any pending disconnect prompt state
@@ -1849,15 +1849,14 @@ static void doPairingMode() {
 
 static void switchToLineMode() {
     OledDisplay::instance().setConnected(false);
-    OledDisplay::instance().setBottomText("Loading . . .");
+    OledDisplay::instance().setBottomText("Please wait . . .");
     g_settings.saveInputMode(1);
     vTaskDelay(pdMS_TO_TICKS(100));
     esp_restart();
 }
 
 static void switchToBTMode() {
-    OledDisplay::instance().setInputMode(MODE_BT);
-    OledDisplay::instance().setBottomText("Loading . . .");
+    OledDisplay::instance().setBottomText("Please wait . . .");
     g_settings.saveInputMode(0);
     vTaskDelay(pdMS_TO_TICKS(100));
     esp_restart();
@@ -2619,6 +2618,13 @@ static void toggleBooleanSetting() {
         
         // Volume change callback - sync with LED and encoder controller
         g_a2dp.set_avrc_rn_volumechange([](int volume) {
+            if (volume < 0 || volume > 127) {
+                ESP_LOGE(TAG, "Ignoring invalid Bluetooth volume %d", volume);
+                return;
+            }
+            if (!g_settings.saveVolume((uint8_t)volume)) {
+                ESP_LOGE(TAG, "Failed to persist Bluetooth volume %d", volume);
+            }
             g_dsp.setVolume((uint8_t)volume);
             #ifdef CONFIG_LED_MATRIX_ENABLE
             LedController::getInstance().setVolume((uint8_t)volume);
@@ -2664,9 +2670,9 @@ static void toggleBooleanSetting() {
                 }
             }
         });
+        g_a2dp.set_volume(g_settings.getVolume());
         g_a2dp.start(deviceName.c_str(), true);
         logHeap("after_a2dp");
-        // g_a2dp.set_volume(64); // Default volume to 50% (0-127)
 
         // Wait for A2DP stack to fully initialize before changing discoverability
         // The library sets connectable=true during init, we need to override after

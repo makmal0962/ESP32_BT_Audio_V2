@@ -46,7 +46,7 @@ private:
     uint8_t m_gifFrameBuf[768];    // 128x48 / 8
 
     // --- text for waiting screen
-    char m_bottomText[32] = "Loading . . .";
+    char m_bottomText[32] = "Please wait . . .";
 
     enum InputMode { MODE_BT, MODE_LINE };
     InputMode m_inputMode = MODE_BT;
@@ -187,15 +187,52 @@ private:
     uint8_t lastVolume = 0;
 
     InputMode lastInputMode = MODE_BT;
+    bool m_fading = false;
+    bool m_showedWaitAnim = false;
+    uint8_t m_fadeStep = 0;
+    static constexpr uint8_t FADE_STEPS = 20;
+
+    bool m_intro = true;
+    uint8_t m_introStep = 0;
+    static constexpr uint8_t INTRO_STEPS = 16;
+
+    uint32_t m_introStartMs = 0;
+    static constexpr uint32_t INTRO_DELAY_MS = 250;
+
+    ScreenMode m_lastScreen = SCREEN_MAIN;
+    static constexpr int SLIDE_STEPS = 5;
 
     void task() {
         TickType_t lastWakeTime = xTaskGetTickCount();
         gifOpen("/spiffs/waiting.raw", 8);
 
-        uint32_t frameCount = 0;
-        uint32_t fpsStartMs = nowMs();
+        // uint32_t frameCount = 0;
+        // uint32_t fpsStartMs = nowMs();
+        m_introStartMs = nowMs() + INTRO_DELAY_MS;
 
         for (;;) {
+            if (m_connected && m_showedWaitAnim && m_screenMode == SCREEN_MAIN) {
+                m_fading = true;
+                m_fadeStep = 0;
+                ESP_LOGI("OledDisplay", "Starting fade out");
+            }
+            m_showedWaitAnim = false;
+
+            if (m_fading) {
+                fadeStep();
+                ESP_LOGI("OledDisplay", "Fading step %d", m_fadeStep);
+                u8g2_SendBuffer(&m_u8g2);
+                vTaskDelayUntil(&lastWakeTime, pdMS_TO_TICKS(25));
+                continue;
+            }
+
+            uint8_t *prev = nullptr;
+            if (m_screenMode != m_lastScreen) {
+                prev = (uint8_t*)malloc(1024);
+                if (prev) memcpy(prev, u8g2_GetBufferPtr(&m_u8g2), 1024);   // last sent frame
+                m_lastScreen = m_screenMode;
+            }
+
             u8g2_ClearBuffer(&m_u8g2);
             switch (m_screenMode) {
                 case SCREEN_FFT:  drawFft(); break;
@@ -206,13 +243,19 @@ private:
                         // Draw animation + bottom text
                         if (m_inputMode != lastInputMode) {
                             lastInputMode = m_inputMode;
-                            if (m_inputMode == MODE_BT) gifOpen("/spiffs/waiting.raw", 8);
+                            if (m_inputMode == MODE_BT) gifOpen("/spiffs/waiting.raw", 6);
                             else if (m_inputMode == MODE_LINE) gifOpen("/spiffs/line_in.raw", 2);
                         }
+                        m_showedWaitAnim = (m_inputMode == MODE_BT);
                         bool relay_level = gpio_get_level((gpio_num_t)APP_LINE_IN_RELAY_GPIO);
                         if (m_inputMode == MODE_BT || relay_level) gifNextFrame();
                         uint8_t *buf = u8g2_GetBufferPtr(&m_u8g2);
                         memcpy(buf, m_gifFrameBuf, 768);      // pages 0-5: 128x48 animation
+                        if (m_intro) {
+                            int left = INTRO_STEPS - m_introStep;
+                            shiftAnimDown(buf, 48 * left / (INTRO_STEPS));
+                            if ((int32_t)(nowMs() - m_introStartMs) >= 0 && ++m_introStep >= INTRO_STEPS) m_intro = false;
+                        }
                         memset(buf + 768, 0, 256);            // pages 6-7: clear for text row
 
                         u8g2_SetFont(&m_u8g2, u8g2_font_originalsans_tr);
@@ -224,10 +267,15 @@ private:
                 default: break;
             }
             // Show volume with timeout
-            if (nowMs() - m_volumeShowMs <= 3000 && nowMs() > 3000) drawVolume();
+            if (nowMs() - m_volumeShowMs <= 3000 && nowMs() > 6000) drawVolume();
 
+            if (prev) {
+                slideTransition(prev);
+                free(prev);
+                lastWakeTime = xTaskGetTickCount();   // avoid catch-up frames
+            }
             u8g2_SendBuffer(&m_u8g2);
-            frameCount++;
+            // frameCount++;
 
             // Log FPS every second
             // uint32_t now = nowMs();
@@ -289,12 +337,11 @@ private:
 
         // Show codec info
         u8g2_SetFont(&m_u8g2, u8g2_font_tinyunicode_tr);
-        char info1[24];
-        snprintf(info1, sizeof(info1), "Codec: %s", m_codecName);
-        u8g2_DrawUTF8(&m_u8g2, 0, 42, info1);
-        char info2[24];
-        snprintf(info2, sizeof(info2), "%dbit / %.1fkHz", m_bits, m_sampleRate / 1000.0f);
-        u8g2_DrawUTF8(&m_u8g2, 0, 50, info2);
+        char buf[24];
+        snprintf(buf, sizeof(buf), "Codec: %s", m_codecName);
+        u8g2_DrawUTF8(&m_u8g2, 0, 42, buf);
+        snprintf(buf, sizeof(buf), "%dbit / %.1fkHz", m_bits, m_sampleRate / 1000.0f);
+        u8g2_DrawUTF8(&m_u8g2, 0, 50, buf);
 
         // Show "Hi-Res Audio" logo for LDAC and aptX HD
         if (strcmp(m_codecName, "LDAC") == 0 || strcmp(m_codecName, "aptX HD") == 0 ) {
@@ -307,6 +354,9 @@ private:
             u8g2_DrawUTF8(&m_u8g2, 100 , 42, "Hi-Res");
             u8g2_SetDrawColor(&m_u8g2, 1);
         }
+
+        // Draw codec logo
+        // drawCodec(m_codecName);
 
         // Show button icons
         u8g2_SetFont(&m_u8g2, u8g2_font_open_iconic_play_1x_t);
@@ -585,4 +635,58 @@ private:
         else u8g2_DrawBox(&m_u8g2, mid + fillW, barY, -fillW, 8);
         u8g2_DrawVLine(&m_u8g2, mid, barY, 8);
     }
+
+    void fadeStep() {
+        uint8_t *buf = u8g2_GetBufferPtr(&m_u8g2);
+        for (int i = 0; i < 1024; i++) {
+            uint8_t mask = 0;
+            for (int b = 0; b < 8; b++) {
+                uint32_t h = (uint32_t)(i * 8 + b) * 2654435761u;
+                h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
+                if (((h >> 16) % FADE_STEPS) == m_fadeStep) mask |= 1 << b;
+            }
+            buf[i] &= ~mask;
+        }
+        if (++m_fadeStep >= FADE_STEPS) m_fading = false;
+    }
+
+    void shiftAnimDown(uint8_t *buf, int off) {
+        const uint64_t mask = (1ULL << 48) - 1;
+        for (int x = 0; x < 128; x++) {
+            uint64_t col = 0;
+            for (int p = 0; p < 6; p++) col |= (uint64_t)buf[p * 128 + x] << (p * 8);
+            col = (col << off) & mask;
+            for (int p = 0; p < 6; p++) buf[p * 128 + x] = (uint8_t)(col >> (p * 8));
+        }
+    }
+
+    void slideTransition(const uint8_t *prev) {
+        const uint8_t *cur = u8g2_GetBufferPtr(&m_u8g2);
+        uint8_t row[128];
+        for (int s = 1; s < SLIDE_STEPS; s++) {
+            int off = 128 * s / SLIDE_STEPS;
+            for (int p = 0; p < 8; p++) {
+                memcpy(row, prev + p * 128 + off, 128 - off);
+                memcpy(row + 128 - off, cur + p * 128, off);
+                u8x8_DrawTile(&m_u8g2.u8x8, 0, p, 16, row);
+            }
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+    }
+
+    void drawCodec(const char* codec) {
+        if (strcmp(codec, "aptX") == 0 || strcmp(codec, "aptX HD") == 0 || strcmp(codec, "aptX LL") == 0) {
+            u8g2_DrawBitmap(&m_u8g2, 80, 26, 6, 24, codec_aptx);
+        }
+        else if (strcmp(codec, "LDAC") == 0) {
+            u8g2_DrawBitmap(&m_u8g2, 80, 26, 6, 24, codec_ldac);
+        }
+        else if (strcmp(codec, "AAC") == 0) {
+            u8g2_DrawBitmap(&m_u8g2, 80, 26, 6, 24, codec_aac);
+        }
+        else if (strcmp(codec, "SBC") == 0) {
+            u8g2_DrawBitmap(&m_u8g2, 80, 26, 6, 24, codec_sbc);
+        }
+    }
 };
+

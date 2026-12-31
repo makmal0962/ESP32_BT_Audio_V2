@@ -13,10 +13,13 @@
 
 class NVSSettings {
 public:
+    static constexpr uint8_t DEFAULT_VOLUME = 64;
+
     // Settings structure
     struct Settings {
         std::string deviceName;
         uint8_t controlByte;      // bit0=bassBoost, bit1=channelFlip, bit2=bypass
+        uint8_t volume;
         int8_t eqBassDB;
         int8_t eqMidDB;
         int8_t eqTrebleDB;
@@ -24,6 +27,7 @@ public:
         Settings() 
             : deviceName(APP_DEFAULT_DEVICE_NAME)
             , controlByte(0)
+            , volume(DEFAULT_VOLUME)
             , eqBassDB(0)
             , eqMidDB(0)
             , eqTrebleDB(0) 
@@ -52,6 +56,10 @@ public:
 
     void getDeviceName(std::string &name) const {
         name = m_settings.deviceName;
+    }
+
+    uint8_t getVolume() const {
+        return m_settings.volume;
     }
 
     // Save control flags
@@ -96,11 +104,51 @@ public:
         if (nvs_get_i8(h, NVS_KEY_EQ_MID, &m) == ESP_OK) settings.eqMidDB = m;
         if (nvs_get_i8(h, NVS_KEY_EQ_TREB, &t) == ESP_OK) settings.eqTrebleDB = t;
 
+        uint8_t volume = DEFAULT_VOLUME;
+        err = nvs_get_u8(h, NVS_KEY_VOLUME, &volume);
+        if (err == ESP_OK) {
+            if (volume <= 127) {
+                settings.volume = volume;
+            } else {
+                ESP_LOGW(TAG, "Invalid saved volume %u; using default %u",
+                         volume, DEFAULT_VOLUME);
+            }
+        } else if (err != ESP_ERR_NVS_NOT_FOUND) {
+            ESP_LOGW(TAG, "Failed to load volume: %s; using default %u",
+                     esp_err_to_name(err), DEFAULT_VOLUME);
+        }
+
         nvs_close(h);
 
-        ESP_LOGI(TAG, "NVS loaded: name='%s', ctrl=0x%02x, EQ(b,m,t)=(%d,%d,%d)",
+        ESP_LOGI(TAG, "NVS loaded: name='%s', ctrl=0x%02x, volume=%u, EQ(b,m,t)=(%d,%d,%d)",
                  settings.deviceName.c_str(), settings.controlByte,
-                 settings.eqBassDB, settings.eqMidDB, settings.eqTrebleDB);
+                 settings.volume, settings.eqBassDB, settings.eqMidDB, settings.eqTrebleDB);
+        return true;
+    }
+
+    bool saveVolume(uint8_t volume) {
+        if (volume > 127) {
+            ESP_LOGE(TAG, "saveVolume: invalid volume %u", volume);
+            return false;
+        }
+        if (volume == m_settings.volume) return true;
+
+        nvs_handle_t h;
+        esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "saveVolume: NVS open failed: %s", esp_err_to_name(err));
+            return false;
+        }
+
+        err = nvs_set_u8(h, NVS_KEY_VOLUME, volume);
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "saveVolume: NVS write failed: %s", esp_err_to_name(err));
+            return false;
+        }
+
+        m_settings.volume = volume;
         return true;
     }
 
@@ -252,5 +300,6 @@ public:
 
 private:
     static constexpr const char* TAG = "NVS";
+    static constexpr const char* NVS_KEY_VOLUME = "volume";
     Settings m_settings;
 };
