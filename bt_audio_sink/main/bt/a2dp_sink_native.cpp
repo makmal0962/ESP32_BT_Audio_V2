@@ -76,6 +76,7 @@ void NativeA2DPSink::start(const char *name, bool auto_reconnect) {
 
 void NativeA2DPSink::end(bool release_memory) {
     is_autoreconnect_allowed = false;
+    cancel_reconnect();
     if (app_task_handle) { vTaskDelete(app_task_handle); app_task_handle = nullptr; }
     if (app_task_queue) { vQueueDelete(app_task_queue); app_task_queue = nullptr; }
     esp_a2d_sink_deinit();
@@ -122,10 +123,43 @@ void NativeA2DPSink::av_hdl_stack_evt(uint16_t event, void *p_param) {
     if (scan_err != ESP_OK) { ESP_LOGE(TAG, "set_scan_mode failed: %s", esp_err_to_name(scan_err)); }
     if (reconnect_status == AutoReconnect && has_last_connection()) {
         get_last_connection();
-        ESP_LOGI(TAG, "Attempting auto-reconnect to last paired device");
-        esp_err_t connErr = esp_a2d_sink_connect(last_connection);
-        ESP_LOGI(TAG, "esp_a2d_sink_connect: %s", esp_err_to_name(connErr));
+        reconnect_status = IsReconnecting;
+        connection_retry_count = 0;
+        schedule_reconnect(RECONNECT_FIRST_MS);  // let profile init settle
     }
+}
+
+void NativeA2DPSink::schedule_reconnect(uint32_t delay_ms) {
+    if (!reconnect_timer) {
+        esp_timer_create_args_t args = {};
+        args.callback = [](void*) {  // run on btAppTask
+            instance->app_work_dispatch([](uint16_t, void*) { instance->try_reconnect(); }, 0, nullptr, 0);
+        };
+        args.name = "bt_reconnect";
+        ESP_ERROR_CHECK(esp_timer_create(&args, &reconnect_timer));
+    }
+    esp_timer_start_once(reconnect_timer, delay_ms * 1000ULL);
+}
+
+void NativeA2DPSink::try_reconnect() {
+    if (reconnect_status != IsReconnecting) return;
+
+    if (connection_state == ESP_A2D_CONNECTION_STATE_DISCONNECTED) {
+        if (connection_retry_count >= try_reconnect_max_count) {
+            ESP_LOGW(TAG, "Auto-reconnect gave up");
+            cancel_reconnect();
+            return;
+        }
+        esp_err_t err = esp_a2d_sink_connect(last_connection);
+        ESP_LOGI(TAG, "Auto-reconnect %d/%d: %s", ++connection_retry_count,
+                 try_reconnect_max_count, esp_err_to_name(err));
+    }
+    schedule_reconnect(RECONNECT_INTERVAL_MS);
+}
+
+void NativeA2DPSink::cancel_reconnect() {
+    if (reconnect_status == IsReconnecting) reconnect_status = AutoReconnect;
+    if (reconnect_timer) esp_timer_stop(reconnect_timer);
 }
 
 void NativeA2DPSink::gap_cb(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *param) {
@@ -175,6 +209,7 @@ void NativeA2DPSink::av_hdl_a2d_evt(uint16_t event, void *p_param) {
             esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
             memcpy(peer_bd_addr, bda, ESP_BD_ADDR_LEN);
             set_last_connection(peer_bd_addr);
+            cancel_reconnect();  // any device connected, stop retrying
             esp_err_t nameErr = esp_bt_gap_read_remote_name(bda);
             ESP_LOGI(BT_AV_TAG, "read_remote_name request: %s", esp_err_to_name(nameErr));
         }
@@ -460,7 +495,10 @@ void NativeA2DPSink::set_scan_mode_connectable(bool connectable) {
 }
 
 esp_a2d_connection_state_t NativeA2DPSink::get_connection_state() { return connection_state; }
-void NativeA2DPSink::disconnect() { esp_a2d_sink_disconnect(peer_bd_addr); }
+void NativeA2DPSink::disconnect() {
+    cancel_reconnect();  // user intent wins
+    esp_a2d_sink_disconnect(peer_bd_addr);
+}
 void NativeA2DPSink::set_auto_reconnect(bool reconnect, int count) {
     reconnect_status = reconnect?AutoReconnect:NoReconnect;
     try_reconnect_max_count = count;

@@ -14,6 +14,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_bt.h"
 #include "esp_bt_main.h"
 #include "esp_bt_device.h"
@@ -111,6 +112,8 @@ public:
 private:
     static constexpr const char* TAG = "NativeA2DP";
     static constexpr int AUTOCONNECT_TRY_NUM = 3;
+    static constexpr uint32_t RECONNECT_FIRST_MS = 1000;
+    static constexpr uint32_t RECONNECT_INTERVAL_MS = 8000;
 
     // Internal state
     std::string bt_name;
@@ -120,7 +123,7 @@ private:
     ReconnectStatus reconnect_status = NoReconnect;
     int try_reconnect_max_count = AUTOCONNECT_TRY_NUM;
     int connection_retry_count = 0;
-    int reconnect_delay = 1000;
+    esp_timer_handle_t reconnect_timer = nullptr;
     int task_core = 0;
 
     // Volume
@@ -205,6 +208,10 @@ private:
     bool has_last_connection();
     void get_last_connection();
     void set_last_connection(esp_bd_addr_t bda);
+
+    void schedule_reconnect(uint32_t delay_ms);
+    void try_reconnect();
+    void cancel_reconnect();
 
     char m_vendorCodecName[16] = "Vendor";
 };

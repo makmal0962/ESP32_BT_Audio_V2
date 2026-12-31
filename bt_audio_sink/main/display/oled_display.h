@@ -673,20 +673,5 @@ private:
             vTaskDelay(pdMS_TO_TICKS(20));
         }
     }
-
-    void drawCodec(const char* codec) {
-        if (strcmp(codec, "aptX") == 0 || strcmp(codec, "aptX HD") == 0 || strcmp(codec, "aptX LL") == 0) {
-            u8g2_DrawBitmap(&m_u8g2, 80, 26, 6, 24, codec_aptx);
-        }
-        else if (strcmp(codec, "LDAC") == 0) {
-            u8g2_DrawBitmap(&m_u8g2, 80, 26, 6, 24, codec_ldac);
-        }
-        else if (strcmp(codec, "AAC") == 0) {
-            u8g2_DrawBitmap(&m_u8g2, 80, 26, 6, 24, codec_aac);
-        }
-        else if (strcmp(codec, "SBC") == 0) {
-            u8g2_DrawBitmap(&m_u8g2, 80, 26, 6, 24, codec_sbc);
-        }
-    }
 };
 
