@@ -3,4 +3,5 @@
 	url = https://github.com/olikraus/u8g2.git
 [submodule "bt_audio_sink/components/u8g2_hal"]
 	path = bt_audio_sink/components/u8g2_hal
-	url = https://github.com/mkfrey/u8g2-hal-esp-idf.git
+	url = https://github.com/makmal0962/u8g2-hal-esp-idf.git
+	branch = i2c-clock-cpp
