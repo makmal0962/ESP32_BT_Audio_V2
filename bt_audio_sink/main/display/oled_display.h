@@ -220,18 +220,18 @@ private:
 
             if (m_fading) {
                 fadeStep();
-                ESP_LOGI("OledDisplay", "Fading step %d", m_fadeStep);
+                // ESP_LOGI("OledDisplay", "Fading step %d", m_fadeStep);
                 u8g2_SendBuffer(&m_u8g2);
                 vTaskDelayUntil(&lastWakeTime, pdMS_TO_TICKS(25));
                 continue;
             }
 
-            uint8_t *prev = nullptr;
-            if (m_screenMode != m_lastScreen) {
-                prev = (uint8_t*)malloc(1024);
-                if (prev) memcpy(prev, u8g2_GetBufferPtr(&m_u8g2), 1024);   // last sent frame
-                m_lastScreen = m_screenMode;
-            }
+            // uint8_t *prev = nullptr;
+            // if (m_screenMode != m_lastScreen) {
+            //     prev = (uint8_t*)malloc(1024);
+            //     if (prev) memcpy(prev, u8g2_GetBufferPtr(&m_u8g2), 1024);   // last sent frame
+            //     m_lastScreen = m_screenMode;
+            // }
 
             u8g2_ClearBuffer(&m_u8g2);
             switch (m_screenMode) {
@@ -269,11 +269,11 @@ private:
             // Show volume with timeout
             if (nowMs() - m_volumeShowMs <= 3000 && nowMs() > 6000) drawVolume();
 
-            if (prev) {
-                slideTransition(prev);
-                free(prev);
-                lastWakeTime = xTaskGetTickCount();   // avoid catch-up frames
-            }
+            // if (prev) {
+            //     slideTransition(prev);
+            //     free(prev);
+            //     lastWakeTime = xTaskGetTickCount();   // avoid catch-up frames
+            // }
             u8g2_SendBuffer(&m_u8g2);
             // frameCount++;
 
